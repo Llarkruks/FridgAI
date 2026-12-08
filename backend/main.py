@@ -23,6 +23,7 @@ from backend.schemas import (
     UserCreate,
     UserResponse,
 )
+from datetime import date
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MiB
 
@@ -174,32 +175,97 @@ def list_fridge_items(
     return [dict(r) for r in rows]
 
 
-@app.post("/fridge/items", response_model=FridgeItemResponse, status_code=status.HTTP_201_CREATED)
-def add_fridge_item(item: FridgeItemCreate, current_user: dict = Depends(get_current_user)):
+
+@app.post(
+    "/fridge/items",
+    response_model=FridgeItemResponse,
+    status_code=status.HTTP_201_CREATED
+)
+def add_fridge_item(
+    item: FridgeItemCreate,
+    current_user: dict = Depends(get_current_user)
+):
     ing = item.ingredient_es.strip().lower()
+
+    expiration = (
+        item.expiration_date.isoformat()
+        if item.expiration_date else None
+    )
+
     with get_db() as conn:
         existing = conn.execute(
-            "SELECT * FROM fridge_items WHERE user_id = ? AND ingredient_es = ?",
-            (current_user["id"], ing),
+            """
+            SELECT * FROM fridge_items
+            WHERE user_id = ?
+            AND ingredient_es = ?
+            AND expiration_date IS ?
+            AND source = ?
+            """,
+            (
+                current_user["id"],
+                ing,
+                expiration,
+                item.source
+            ),
         ).fetchone()
+
         if existing:
-            new_qty = min(99, existing["quantity"] + item.quantity)
-            conn.execute(
-                "UPDATE fridge_items SET quantity = ?, source = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                (new_qty, item.source, existing["id"]),
+            new_qty = min(
+                99, existing["quantity"] + item.quantity
             )
-            row = conn.execute("SELECT * FROM fridge_items WHERE id = ?", (existing["id"],)).fetchone()
+
+            conn.execute(
+                """
+                UPDATE fridge_items
+                SET quantity = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (new_qty, existing["id"]),
+            )
+
+            row = conn.execute(
+                "SELECT * FROM fridge_items WHERE id = ?",
+                (existing["id"],),
+            ).fetchone()
+
         else:
             cur = conn.execute(
-                "INSERT INTO fridge_items (user_id, ingredient_es, source, quantity) VALUES (?, ?, ?, ?)",
-                (current_user["id"], ing, item.source, item.quantity),
+                """
+                INSERT INTO fridge_items (
+                    user_id,
+                    ingredient_es,
+                    source,
+                    quantity,
+                    expiration_date
+                )
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    current_user["id"],
+                    ing,
+                    item.source,
+                    item.quantity,
+                    expiration
+                ),
             )
-            row = conn.execute("SELECT * FROM fridge_items WHERE id = ?", (cur.lastrowid,)).fetchone()
+
+            row = conn.execute(
+                "SELECT * FROM fridge_items WHERE id = ?",
+                (cur.lastrowid,),
+            ).fetchone()
+
     ml_engine.recommend_cache.clear()
+
     return dict(row)
 
 
-@app.put("/fridge/items/{item_id}", response_model=FridgeItemResponse)
+
+
+@app.put(
+    "/fridge/items/{item_id}",
+    response_model=FridgeItemResponse
+)
 def update_fridge_item(
     item_id: int,
     payload: FridgeItemUpdate,
@@ -207,22 +273,73 @@ def update_fridge_item(
 ):
     with get_db() as conn:
         row = conn.execute(
-            "SELECT * FROM fridge_items WHERE id = ? AND user_id = ?",
+            """
+            SELECT * FROM fridge_items
+            WHERE id = ? AND user_id = ?
+            """,
             (item_id, current_user["id"]),
         ).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="Ingrediente no encontrado en tu nevera")
 
-        new_ing = payload.ingredient_es.strip().lower() if payload.ingredient_es else row["ingredient_es"]
-        new_src = payload.source if payload.source else row["source"]
-        new_qty = payload.quantity if payload.quantity is not None else row["quantity"]
+        if not row:
+            raise HTTPException(
+                status_code=404,
+                detail="Ingrediente no encontrado en tu nevera"
+            )
+
+        new_ing = (
+            payload.ingredient_es.strip().lower()
+            if payload.ingredient_es
+            else row["ingredient_es"]
+        )
+
+        new_src = (
+            payload.source
+            if payload.source
+            else row["source"]
+        )
+
+        new_qty = (
+            payload.quantity
+            if payload.quantity is not None
+            else row["quantity"]
+        )
+
+        new_expiration = row["expiration_date"]
+
+        if "expiration_date" in payload.model_fields_set:
+            new_expiration = (
+                payload.expiration_date.isoformat()
+                if payload.expiration_date
+                else None
+            )
 
         conn.execute(
-            "UPDATE fridge_items SET ingredient_es = ?, source = ?, quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-            (new_ing, new_src, new_qty, item_id),
+            """
+            UPDATE fridge_items
+            SET ingredient_es = ?,
+                source = ?,
+                quantity = ?,
+                expiration_date = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ? AND user_id = ?
+            """,
+            (
+                new_ing,
+                new_src,
+                new_qty,
+                new_expiration,
+                item_id,
+                current_user["id"]
+            ),
         )
-        updated = conn.execute("SELECT * FROM fridge_items WHERE id = ?", (item_id,)).fetchone()
+
+        updated = conn.execute(
+            "SELECT * FROM fridge_items WHERE id = ?",
+            (item_id,),
+        ).fetchone()
+
     ml_engine.recommend_cache.clear()
+
     return dict(updated)
 
 
@@ -254,29 +371,79 @@ def recommend_custom(
     )
 
 
-@app.get("/recommend/from-fridge", response_model=List[RecipeRecommendation])
+
+@app.get(
+    "/recommend/from-fridge",
+    response_model=List[RecipeRecommendation]
+)
 def recommend_from_fridge(
     max_missing: int = Query(5, ge=0, le=10),
     top_k: int = Query(5, ge=1, le=20),
     category: Optional[str] = Query(None),
+    prioritize_expiration: bool = Query(False),
     current_user: dict = Depends(get_current_user),
 ):
     with get_db() as conn:
         rows = conn.execute(
-            "SELECT ingredient_es FROM fridge_items WHERE user_id = ? AND source != 'pantry'",
+            """
+            SELECT ingredient_es, expiration_date
+            FROM fridge_items
+            WHERE user_id = ?
+            AND source != 'pantry'
+            """,
             (current_user["id"],),
         ).fetchall()
-    ingredients = [r["ingredient_es"] for r in rows]
+
+    today = date.today()
+
+    ingredients = []
+    urgency = {}
+
+    for row in rows:
+        ingredient = row["ingredient_es"]
+        expiration = row["expiration_date"]
+
+        if expiration:
+            expiration_date = date.fromisoformat(
+                expiration
+            )
+
+            days_left = (
+                expiration_date - today
+            ).days
+
+            # Excluir alimentos caducados
+            if days_left < 0:
+                continue
+
+            if prioritize_expiration:
+                ingredient_urgency = max(
+                    0.0,
+                    1.0 - days_left / 7.0
+                )
+
+                urgency[ingredient] = max(
+                    urgency.get(ingredient, 0.0),
+                    ingredient_urgency
+                )
+
+        ingredients.append(ingredient)
+
     if not ingredients:
         raise HTTPException(
             status_code=400,
-            detail="Tu nevera está vacía. Escanea o añade al menos un ingrediente primero.",
+            detail=(
+                "No tienes ingredientes disponibles "
+                "sin caducar en tu nevera."
+            ),
         )
+
     return ml_engine.recommend(
         ingredients=ingredients,
         max_missing=max_missing,
         top_k=top_k,
         category=category,
+        urgency=urgency
     )
 
 

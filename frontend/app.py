@@ -11,6 +11,8 @@ import requests
 import streamlit as st
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
+from datetime import date
+
 st.set_page_config(
     page_title="Smart Fridge RAIA",
     page_icon="🧊",
@@ -56,6 +58,26 @@ def api_request(method: str, path: str, **kwargs):
         st.error(f"Error de conexión con FastAPI ({url}): {exc}")
         return None
 
+def get_expiration_status(expiration_date):
+    if not expiration_date:
+        return None, "⚪ Sin fecha registrada"
+
+    expiration = date.fromisoformat(expiration_date)
+    days_left = (expiration - date.today()).days
+
+    if days_left < 0:
+        return days_left, f"🔴 Caducado hace {abs(days_left)} día(s)"
+
+    if days_left == 0:
+        return days_left, "🔴 Caduca hoy"
+
+    if days_left <= 3:
+        return days_left, f"🟠 Caduca en {days_left} día(s)"
+
+    if days_left <= 7:
+        return days_left, f"🟡 Caduca en {days_left} días"
+
+    return days_left, f"🟢 Caduca en {days_left} días"
 
 def open_camera(cam_index: int = 0):
     cap = cv2.VideoCapture(cam_index, cv2.CAP_DSHOW)
@@ -501,112 +523,717 @@ if page == "📷 Escáner Visual (YOLO)":
                         st.success(f"{added} ingredientes guardados en tu nevera.")
 
 
+
 # -------------------- PÁGINA 2: MI NEVERA (CRUD) --------------------
 elif page == "🥬 Mi Nevera":
+
     st.header("🥬 Inventario de Mi Nevera")
+
     if not st.session_state.token:
-        st.warning("Inicia sesión en la barra lateral para gestionar tu nevera.")
+        st.warning(
+            "Inicia sesión en la barra lateral para gestionar tu nevera."
+        )
         st.stop()
 
-    with st.form("add_manual_form", clear_on_submit=True):
-        c1, c2, c3, c4 = st.columns([3, 1, 2, 1])
-        ing_name = c1.text_input("Ingrediente (en español, ej. tomate, pollo, huevo)")
-        qty = c2.number_input("Cantidad", min_value=1, max_value=99, value=1)
-        src = c3.selectbox("Origen", ["manual", "camera", "pantry"])
-        submitted = c4.form_submit_button("Añadir", use_container_width=True)
-        if submitted and ing_name.strip():
-            r = api_request(
-                "POST",
-                "/fridge/items",
-                json={"ingredient_es": ing_name.strip().lower(), "source": src, "quantity": int(qty)},
+    st.caption(
+        "Gestiona tus alimentos, controla sus fechas de caducidad "
+        "y reduce el desperdicio alimentario."
+    )
+
+    # -------------------- AÑADIR INGREDIENTES --------------------
+
+    with st.expander("➕ Añadir ingrediente", expanded=True):
+
+        with st.form("add_manual_form", clear_on_submit=True):
+
+            c1, c2, c3 = st.columns([3, 1, 2])
+
+            ing_name = c1.text_input(
+                "Ingrediente (en español)"
             )
-            if r and r.status_code == 201:
-                st.success(f"Añadido: {ing_name}")
-                st.rerun()
 
-    r = api_request("GET", "/fridge/items")
-    items = r.json() if (r and r.status_code == 200) else []
-
-    if not items:
-        st.info("Tu nevera está vacía. Escanea una foto o añade ingredientes arriba.")
-    else:
-        for item in items:
-            col1, col2, col3, col4, col5 = st.columns([3, 1, 1, 1, 1])
-            col1.markdown(f"**{item['ingredient_es'].capitalize()}** `{item['source']}`")
-            new_q = col2.number_input(
-                "Cant.",
+            qty = c2.number_input(
+                "Cantidad",
                 min_value=1,
                 max_value=99,
-                value=item["quantity"],
-                key=f"qty_{item['id']}",
-                label_visibility="collapsed",
+                value=1
             )
-            if col3.button("💾", key=f"save_{item['id']}", help="Actualizar cantidad"):
-                api_request("PUT", f"/fridge/items/{item['id']}", json={"quantity": int(new_q)})
-                st.rerun()
-            if col4.button("🗑️", key=f"del_{item['id']}", help="Eliminar"):
-                api_request("DELETE", f"/fridge/items/{item['id']}")
-                st.rerun()
+
+            src = c3.selectbox(
+                "Origen",
+                ["manual", "camera", "pantry"]
+            )
+
+            expiration = st.date_input(
+                "Fecha de caducidad (opcional)",
+                value=None,
+                min_value=date(2000, 1, 1),
+                max_value=date(2100, 12, 31),
+                format="DD/MM/YYYY"
+            )
+
+            submitted = st.form_submit_button(
+                "Añadir a mi nevera",
+                type="primary",
+                use_container_width=True
+            )
+
+            if submitted:
+
+                if len(ing_name.strip()) < 2:
+                    st.warning("Introduce un ingrediente válido.")
+
+                else:
+
+                    r = api_request(
+                        "POST",
+                        "/fridge/items",
+                        json={
+                            "ingredient_es": ing_name.strip().lower(),
+                            "source": src,
+                            "quantity": int(qty),
+                            "expiration_date": (
+                                expiration.isoformat()
+                                if expiration else None
+                            )
+                        }
+                    )
+
+                    if r is not None and r.status_code == 201:
+
+                        st.session_state.pop("last_recs", None)
+
+                        st.session_state["fridge_message"] = (
+                            f"Añadido: {ing_name}"
+                        )
+
+                        st.rerun()
+
+                    elif r is not None:
+                        st.error(
+                            r.json().get(
+                                "detail",
+                                "No se pudo añadir el ingrediente."
+                            )
+                        )
+
+    if "fridge_message" in st.session_state:
+        st.success(
+            st.session_state.pop("fridge_message")
+        )
+
+    # -------------------- CONSULTAR INVENTARIO --------------------
+
+    r = api_request("GET", "/fridge/items")
+
+    if r is None or r.status_code != 200:
+        st.error("No se pudo consultar el inventario.")
+        st.stop()
+
+    items = r.json()
+
+    # -------------------- MÉTRICAS DE CADUCIDAD --------------------
+
+    expired_items = []
+    urgent_items = []
+    valid_items = []
+    unknown_items = []
+
+    for item in items:
+
+        days, status = get_expiration_status(
+            item.get("expiration_date")
+        )
+
+        if days is None:
+            unknown_items.append(item)
+
+        elif days < 0:
+            expired_items.append(item)
+
+        elif days <= 7:
+            urgent_items.append(item)
+
+        else:
+            valid_items.append(item)
+
+    st.subheader("📊 Estado de tus alimentos")
+
+    m1, m2, m3, m4, m5 = st.columns(5)
+
+    m1.metric("Total de registros", len(items))
+    m2.metric("🟢 Dentro de fecha", len(valid_items))
+    m3.metric("🟠 Caducidad próxima", len(urgent_items))
+    m4.metric("🔴 Caducados", len(expired_items))
+    m5.metric("⚪ Sin fecha", len(unknown_items))
+
+    # -------------------- ALERTAS --------------------
+
+    if expired_items:
+
+        expired_names = ", ".join(
+            item["ingredient_es"].capitalize()
+            for item in expired_items
+        )
+
+        st.error(
+            f"⚠️ Tienes alimentos caducados: {expired_names}. "
+            "No se considerarán disponibles en el recomendador."
+        )
+
+    if urgent_items:
+
+        urgent_names = ", ".join(
+            item["ingredient_es"].capitalize()
+            for item in urgent_items
+        )
+
+        st.warning(
+            f"⏳ Alimentos próximos a caducar: {urgent_names}. "
+            "Consulta las recetas que permiten aprovecharlos."
+        )
+
+    if unknown_items:
+        st.info(
+            "Hay alimentos sin fecha registrada. "
+            "Puedes añadirla desde el inventario."
+        )
+
+    st.divider()
+
+    # -------------------- FILTROS --------------------
+
+    st.subheader("📋 Mis ingredientes")
+
+    filter_status = st.selectbox(
+        "Filtrar por estado",
+        [
+            "Todos",
+            "Próximos a caducar",
+            "Caducados",
+            "Dentro de fecha",
+            "Sin fecha"
+        ]
+    )
+
+    filtered_items = {
+        "Todos": items,
+        "Próximos a caducar": urgent_items,
+        "Caducados": expired_items,
+        "Dentro de fecha": valid_items,
+        "Sin fecha": unknown_items
+    }[filter_status]
+
+    # Ordenar por fecha: primero los más urgentes
+    filtered_items = sorted(
+        filtered_items,
+        key=lambda item: (
+            item.get("expiration_date") is None,
+            item.get("expiration_date") or "9999-12-31"
+        )
+    )
+
+    # -------------------- MOSTRAR Y EDITAR --------------------
+
+    if not filtered_items:
+
+        st.info(
+            "No hay ingredientes que coincidan con este filtro."
+        )
+
+    for item in filtered_items:
+
+        item_id = item["id"]
+
+        days, status = get_expiration_status(
+            item.get("expiration_date")
+        )
+
+        current_expiration = (
+            date.fromisoformat(item["expiration_date"])
+            if item.get("expiration_date")
+            else None
+        )
+
+        with st.container(border=True):
+
+            c1, c2, c3, c4, c5 = st.columns(
+                [3, 1, 2, 1, 1]
+            )
+
+            with c1:
+
+                st.markdown(
+                    f"**{item['ingredient_es'].capitalize()}**"
+                )
+
+                st.caption(
+                    f"Origen: {item['source']}"
+                )
+
+                if days is None:
+                    st.caption(status)
+
+                elif days < 0:
+                    st.error(status)
+
+                elif days <= 7:
+                    st.warning(status)
+
+                else:
+                    st.success(status)
+
+            with c2:
+
+                new_q = st.number_input(
+                    "Cantidad",
+                    min_value=1,
+                    max_value=99,
+                    value=item["quantity"],
+                    key=f"qty_{item_id}"
+                )
+
+            with c3:
+
+                new_expiration = st.date_input(
+                    "Caducidad",
+                    value=current_expiration,
+                    min_value=date(2000, 1, 1),
+                    max_value=date(2100, 12, 31),
+                    format="DD/MM/YYYY",
+                    key=f"expiration_{item_id}"
+                )
+
+            with c4:
+
+                if st.button(
+                    "💾 Guardar",
+                    key=f"save_{item_id}",
+                    use_container_width=True
+                ):
+
+                    response = api_request(
+                        "PUT",
+                        f"/fridge/items/{item_id}",
+                        json={
+                            "quantity": int(new_q),
+                            "expiration_date": (
+                                new_expiration.isoformat()
+                                if new_expiration else None
+                            )
+                        }
+                    )
+
+                    if (
+                        response is not None
+                        and response.status_code == 200
+                    ):
+
+                        st.session_state.pop("last_recs", None)
+
+                        st.session_state["fridge_message"] = (
+                            "Ingrediente actualizado correctamente."
+                        )
+
+                        st.rerun()
+
+                    else:
+                        st.error("No se pudo actualizar.")
+
+            with c5:
+
+                if st.button(
+                    "🗑️ Eliminar",
+                    key=f"del_{item_id}",
+                    use_container_width=True
+                ):
+
+                    response = api_request(
+                        "DELETE",
+                        f"/fridge/items/{item_id}"
+                    )
+
+                    if (
+                        response is not None
+                        and response.status_code == 200
+                    ):
+
+                        st.session_state.pop("last_recs", None)
+
+                        st.session_state["fridge_message"] = (
+                            "Ingrediente eliminado correctamente."
+                        )
+
+                        st.rerun()
+
+                    else:
+                        st.error("No se pudo eliminar.")
+
+    st.caption(
+        "Las fechas son introducidas por el usuario. "
+        "La aplicación no determina la seguridad real "
+        "ni el estado de conservación de los alimentos."
+    )
+
+
 
 
 # -------------------- PÁGINA 3: RECETAS Y FAVORITOS --------------------
 elif page == "🍳 Recetas y Favoritos":
-    st.header("🍳 Recomendador de Recetas (TF-IDF + Coseno)")
+
+    st.header("🍳 Recomendador Inteligente de Recetas")
+
     if not st.session_state.token:
-        st.warning("Inicia sesión en la barra lateral para ver recomendaciones y favoritos.")
+
+        st.warning(
+            "Inicia sesión en la barra lateral "
+            "para ver recomendaciones y favoritos."
+        )
+
         st.stop()
 
-    tab_rec, tab_fav = st.tabs(["🔎 Recomendar desde Mi Nevera", "⭐ Mis Favoritos"])
+    tab_rec, tab_fav = st.tabs([
+        "🔎 Recomendar desde Mi Nevera",
+        "⭐ Mis Favoritos"
+    ])
 
     with tab_rec:
+
+        # -------------------- CONFIGURACIÓN --------------------
+
+        st.caption(
+            "Descubre recetas según los ingredientes disponibles "
+            "y aprovecha los alimentos próximos a caducar."
+        )
+
         cats_r = api_request("GET", "/categories")
-        categories = ["Todas"] + (cats_r.json() if (cats_r and cats_r.status_code == 200) else [])
+
+        categories = ["Todas"] + (
+            cats_r.json()
+            if cats_r is not None and cats_r.status_code == 200
+            else []
+        )
 
         f1, f2, f3 = st.columns(3)
-        max_missing = f1.slider("Máx. ingredientes faltantes", 0, 10, 3)
-        top_k = f2.slider("Número de recetas", 1, 15, 5)
-        cat_sel = f3.selectbox("Categoría", categories)
 
-        params = {"max_missing": max_missing, "top_k": top_k}
+        max_missing = f1.slider(
+            "Máx. ingredientes faltantes",
+            0, 10, 3
+        )
+
+        top_k = f2.slider(
+            "Número de recetas",
+            1, 15, 5
+        )
+
+        cat_sel = f3.selectbox(
+            "Categoría",
+            categories
+        )
+
+        # -------------------- MODO DE RECOMENDACIÓN --------------------
+
+        prioritize = st.toggle(
+            "♻️ Priorizar alimentos próximos a caducar",
+            value=True,
+            help=(
+                "Añade la urgencia de consumo "
+                "al algoritmo de recomendación."
+            )
+        )
+
+        if prioritize:
+
+            st.info(
+                "♻️ Modo antidesperdicio activado. "
+                "Se priorizan recetas que aprovechan alimentos "
+                "próximos a caducar, manteniendo una selección "
+                "variada de recetas según los ingredientes disponibles."
+            )
+
+            with st.expander("🧠 ¿Cómo funciona el algoritmo?"):
+
+                st.latex(
+                    r"Score = 0.5C + 0.3S + 0.2U"
+                )
+
+                st.markdown(
+                    """
+                    - **C:** cobertura de ingredientes.
+                    - **S:** similitud coseno mediante TF-IDF.
+                    - **U:** urgencia de consumo.
+
+                    Si no existen ingredientes urgentes,
+                    se conserva el algoritmo original.
+                    """
+                )
+                st.markdown(
+                    """
+                    **Estrategia de selección equilibrada:**
+
+                    - 60% de recetas que aprovechan ingredientes urgentes.
+                    - 40% de recetas estándar.
+                    - Distribución adaptable según las recetas disponibles.
+                    """
+                )
+
+        else:
+
+            st.caption(
+                "Modo estándar: cobertura de ingredientes "
+                "y similitud coseno."
+            )
+
+            with st.expander("🧠 ¿Cómo funciona el algoritmo?"):
+
+                st.latex(
+                    r"Score = 0.6C + 0.4S"
+                )
+
+        params = {
+            "max_missing": max_missing,
+            "top_k": top_k,
+            "prioritize_expiration": str(prioritize).lower()
+        }
+
         if cat_sel != "Todas":
             params["category"] = cat_sel
 
-        if st.button("✨ Buscar recetas", type="primary"):
-            r = api_request("GET", "/recommend/from-fridge", params=params)
-            if r and r.status_code == 200:
-                st.session_state["last_recs"] = r.json()
-            elif r:
-                st.warning(r.json().get("detail", "No se pudieron obtener recetas."))
+        # -------------------- BUSCAR RECETAS --------------------
 
-        for rec in st.session_state.get("last_recs", []):
-            with st.expander(
-                f"🍽️ {rec['title']} — **{rec['match_pct']}% cobertura** | Sim: {rec['cosine_sim']} | Faltan: {len(rec['missing_ingredients'])}"
-            ):
-                m1, m2 = st.columns(2)
-                m1.markdown(f"**Tienes:** {', '.join(rec['matched_ingredients'])}")
-                m2.markdown(
-                    f"**Faltan:** {', '.join(rec['missing_ingredients']) if rec['missing_ingredients'] else '¡Nada! Tienes todo'}"
+        if st.button(
+            "✨ Buscar recetas",
+            type="primary",
+            use_container_width=True
+        ):
+
+            st.session_state.pop("last_recs", None)
+
+            with st.spinner("Buscando las mejores recetas..."):
+
+                r = api_request(
+                    "GET",
+                    "/recommend/from-fridge",
+                    params=params
                 )
+
+            if r is not None and r.status_code == 200:
+
+                st.session_state["last_recs"] = r.json()
+
+                st.session_state["last_rec_params"] = params.copy()
+
+            elif r is not None:
+
+                st.warning(
+                    r.json().get(
+                        "detail",
+                        "No se pudieron obtener recetas."
+                    )
+                )
+
+        # Evitar mostrar resultados de otra configuración
+        if st.session_state.get("last_rec_params") != params:
+            st.session_state.pop("last_recs", None)
+
+        recommendations = st.session_state.get(
+            "last_recs", []
+        )
+
+        # -------------------- RESUMEN --------------------
+
+        if recommendations:
+
+            urgent_recipes = [
+                rec for rec in recommendations
+                if rec.get("urgent_ingredients")
+            ]
+
+            urgent_foods = {
+                ingredient
+                for rec in recommendations
+                for ingredient in rec.get(
+                    "urgent_ingredients", []
+                )
+            }
+
+            m1, m2, m3 = st.columns(3)
+
+            m1.metric(
+                "Recetas encontradas",
+                len(recommendations)
+            )
+
+            m2.metric(
+                "Recetas con ingredientes urgentes",
+                len(urgent_recipes)
+            )
+
+            m3.metric(
+                "Ingredientes urgentes aprovechables",
+                len(urgent_foods)
+            )
+
+            st.divider()
+
+        elif "last_recs" in st.session_state:
+
+            st.info(
+                "No se encontraron recetas. "
+                "Prueba a aumentar los ingredientes faltantes."
+            )
+
+        # -------------------- MOSTRAR RECETAS --------------------
+
+        for index, rec in enumerate(
+            recommendations,
+            start=1
+        ):
+
+            urgent = rec.get(
+                "urgent_ingredients", []
+            )
+
+            prefix = "♻️" if urgent else "🍽️"
+
+            with st.expander(
+                f"{prefix} {index}. {rec['title']} "
+                f"— {rec['match_pct']}% cobertura "
+                f"| Faltan: {len(rec['missing_ingredients'])}"
+            ):
+
+                k1, k2, k3, k4 = st.columns(4)
+
+                k1.metric(
+                    "Cobertura",
+                    f"{rec['match_pct']:.1f}%"
+                )
+
+                k2.metric(
+                    "Similitud coseno",
+                    f"{rec['cosine_sim']:.3f}"
+                )
+
+                k3.metric(
+                    "Urgencia",
+                    f"{rec.get('urgency_score', 0) * 100:.1f}%"
+                )
+
+                k4.metric(
+                    "Score final",
+                    f"{rec['score']:.3f}"
+                )
+
+                if urgent:
+
+                    st.success(
+                        "♻️ Esta receta permite aprovechar: "
+                        + ", ".join(
+                            ing.capitalize()
+                            for ing in urgent
+                        )
+                    )
+
+                m1, m2 = st.columns(2)
+
+                m1.markdown(
+                    "**Ingredientes disponibles:** "
+                    + ", ".join(
+                        rec["matched_ingredients"]
+                    )
+                )
+
+                m2.markdown(
+                    "**Ingredientes faltantes:** "
+                    + (
+                        ", ".join(
+                            rec["missing_ingredients"]
+                        )
+                        if rec["missing_ingredients"]
+                        else "¡Nada! Tienes todo."
+                    )
+                )
+
                 st.markdown("**Instrucciones:**")
+
                 st.write(rec["instructions"])
+
                 if rec.get("source_url"):
-                    st.markdown(f"[Ver receta original]({rec['source_url']})")
-                if st.button("⭐ Guardar en Favoritos", key=f"fav_btn_{rec['recipe_id']}"):
-                    fr = api_request("POST", "/favorites", json={"recipe_id": rec["recipe_id"], "notes": ""})
-                    if fr and fr.status_code == 201:
+
+                    st.markdown(
+                        f"[Ver receta original]({rec['source_url']})"
+                    )
+
+                if st.button(
+                    "⭐ Guardar en Favoritos",
+                    key=f"fav_btn_{rec['recipe_id']}"
+                ):
+
+                    fr = api_request(
+                        "POST",
+                        "/favorites",
+                        json={
+                            "recipe_id": rec["recipe_id"],
+                            "notes": ""
+                        }
+                    )
+
+                    if (
+                        fr is not None
+                        and fr.status_code == 201
+                    ):
+
                         st.success("Guardada en favoritos.")
 
+                    else:
+                        st.error("No se pudo guardar.")
+
+    # -------------------- FAVORITOS --------------------
+
     with tab_fav:
+
         fr = api_request("GET", "/favorites")
-        favs = fr.json() if (fr and fr.status_code == 200) else []
+
+        if fr is None or fr.status_code != 200:
+            st.error("No se pudieron cargar los favoritos.")
+            favs = []
+        else:
+            favs = fr.json()
+
         if not favs:
-            st.info("Aún no tienes recetas favoritas guardadas.")
+
+            st.info(
+                "Aún no tienes recetas favoritas guardadas."
+            )
+
         for fav in favs:
+
             c1, c2 = st.columns([5, 1])
-            c1.markdown(f"⭐ **{fav['dish_title']}** *(guardada el {fav['saved_at'][:10]})*")
-            if c2.button("Eliminar", key=f"delfav_{fav['id']}"):
-                api_request("DELETE", f"/favorites/{fav['id']}")
-                st.rerun()
+
+            c1.markdown(
+                f"⭐ **{fav['dish_title']}** "
+                f"*(guardada el {fav['saved_at'][:10]})*"
+            )
+
+            if c2.button(
+                "Eliminar",
+                key=f"delfav_{fav['id']}"
+            ):
+
+                response = api_request(
+                    "DELETE",
+                    f"/favorites/{fav['id']}"
+                )
+
+                if (
+                    response is not None
+                    and response.status_code == 200
+                ):
+                    st.rerun()
+
+                else:
+                    st.error("No se pudo eliminar.")
+
 
 
 # -------------------- PÁGINA 4: DASHBOARD ML --------------------

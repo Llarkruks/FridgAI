@@ -149,59 +149,243 @@ class MLEngine:
         detected.sort(key=lambda d: d["confidence"], reverse=True)
         return elapsed_ms, detected
 
+    
     def recommend(
         self,
         ingredients: List[str],
         max_missing: int = 5,
         top_k: int = 5,
         category: Optional[str] = None,
+        urgency: Optional[Dict[str, float]] = None,
     ) -> List[dict]:
-        norm_ings = tuple(sorted({ing.strip().lower() for ing in ingredients if ing.strip()}))
-        cache_key = (norm_ings, max_missing, top_k, category or "")
+
+        norm_ings = tuple(sorted({
+            ing.strip().lower()
+            for ing in ingredients
+            if ing.strip()
+        }))
+
+        if not norm_ings:
+            return []
+
+        # Normalizar las puntuaciones de urgencia
+        urgency = {
+            ing.strip().lower(): max(
+                0.0, min(1.0, float(value))
+            )
+            for ing, value in (urgency or {}).items()
+            if value > 0
+        }
+
+        urgency_key = tuple(sorted(urgency.items()))
+
+        # La caché incluye también la urgencia
+        cache_key = (
+            norm_ings,
+            max_missing,
+            top_k,
+            category or "",
+            urgency_key
+        )
+
         cached = self.recommend_cache.get(cache_key)
+
         if cached is not None:
             return cached
 
         user_set = set(norm_ings)
-        q_vec = self.vectorizer.transform([" ".join(user_set)])
-        sims = cosine_similarity(q_vec, self.tfidf_matrix).flatten()
+
+        q_vec = self.vectorizer.transform(
+            [" ".join(user_set)]
+        )
+
+        sims = cosine_similarity(
+            q_vec, self.tfidf_matrix
+        ).flatten()
 
         pool = min(400, len(sims))
-        top_idx = np.argpartition(sims, -pool)[-pool:]
+
+        if pool == 0:
+            return []
+
+        top_idx = np.argpartition(
+            sims, -pool
+        )[-pool:]
+
+        # Identificar los ingredientes urgentes disponibles
+        urgent_set = set(urgency.keys()) & user_set
+
+        # Ampliar el conjunto de recetas candidatas
+        # cuando el modo antidesperdicio está activado
+        if urgent_set:
+
+            urgent_idx = [
+                idx
+                for idx, recipe_ingredients in enumerate(self._ing_sets)
+                if recipe_ingredients & urgent_set
+            ]
+
+            # Combinar las mejores recetas por similitud
+            # con las recetas que aprovechan alimentos urgentes
+            top_idx = np.union1d(
+                top_idx,
+                np.array(urgent_idx, dtype=int)
+            )
 
         candidates = []
+
         for idx in top_idx:
+
             sim = float(sims[idx])
+
             if sim <= 0.0:
                 continue
+
             if category and self._categories[idx] != category:
                 continue
+
             rec_ings = self._ing_sets[idx]
+
+            if not rec_ings:
+                continue
+
             matched = rec_ings & user_set
             missing = rec_ings - user_set
+
             if len(missing) > max_missing:
                 continue
+
             coverage = len(matched) / len(rec_ings)
-            score = 0.6 * coverage + 0.4 * sim
+
+            # Ingredientes próximos a caducar
+            urgent_ingredients = sorted([
+                ing for ing in matched
+                if urgency.get(ing, 0.0) > 0
+            ])
+
+            # Puntuación de urgencia de la receta
+            urgency_score = sum(
+                urgency.get(ing, 0.0)
+                for ing in matched
+            ) / len(rec_ings)
+
+            # Recomendador híbrido mejorado
+            if urgency:
+                score = (
+                    0.5 * coverage
+                    + 0.3 * sim
+                    + 0.2 * urgency_score
+                )
+            else:
+                score = (
+                    0.6 * coverage
+                    + 0.4 * sim
+                )
+
             candidates.append(
                 {
                     "recipe_id": int(idx),
                     "title": self._titles[idx],
                     "category": self._categories[idx],
-                    "match_pct": round(coverage * 100.0, 1),
+                    "match_pct": round(
+                        coverage * 100.0, 1
+                    ),
                     "cosine_sim": round(sim, 4),
                     "score": round(score, 4),
                     "matched_ingredients": sorted(matched),
                     "missing_ingredients": sorted(missing),
                     "instructions": self._instructions[idx],
                     "source_url": self._sources[idx],
+
+                    # Nuevos campos
+                    "urgency_score": round(
+                        urgency_score, 4
+                    ),
+                    "urgent_ingredients": urgent_ingredients,
                 }
             )
 
-        candidates.sort(key=lambda x: (x["score"], -len(x["missing_ingredients"])), reverse=True)
-        output = candidates[:top_k]
+        # Ordenar según el modo de recomendación
+        
+        # -------------------- SELECCIÓN EQUILIBRADA --------------------
+
+        if urgent_set:
+
+            # Separar recetas urgentes y estándar
+            urgent_recipes = [
+                rec for rec in candidates
+                if rec["urgent_ingredients"]
+            ]
+
+            standard_recipes = [
+                rec for rec in candidates
+                if not rec["urgent_ingredients"]
+            ]
+
+            # Ordenar recetas urgentes mediante el algoritmo híbrido
+            urgent_recipes.sort(
+                key=lambda x: (
+                    x["score"],
+                    -len(x["missing_ingredients"])
+                ),
+                reverse=True
+            )
+
+            # Ordenar recetas estándar mediante el algoritmo original
+            standard_recipes.sort(
+                key=lambda x: (
+                    0.6 * (x["match_pct"] / 100.0)
+                    + 0.4 * x["cosine_sim"],
+                    -len(x["missing_ingredients"])
+                ),
+                reverse=True
+            )
+
+            # Distribución: 60% urgentes y 40% estándar
+            n_urgent = int(np.ceil(top_k * 0.6))
+            n_standard = top_k - n_urgent
+
+            output = (
+                urgent_recipes[:n_urgent]
+                + standard_recipes[:n_standard]
+            )
+
+            # Completar resultados si faltan recetas de algún grupo
+            if len(output) < top_k:
+
+                selected_ids = {
+                    rec["recipe_id"]
+                    for rec in output
+                }
+
+                remaining = [
+                    rec
+                    for rec in urgent_recipes + standard_recipes
+                    if rec["recipe_id"] not in selected_ids
+                ]
+
+                output.extend(
+                    remaining[:top_k - len(output)]
+                )
+
+        else:
+
+            # Mantener el recomendador original
+            candidates.sort(
+                key=lambda x: (
+                    x["score"],
+                    -len(x["missing_ingredients"])
+                ),
+                reverse=True
+            )
+
+            output = candidates[:top_k]
+
         self.recommend_cache.set(cache_key, output)
+
         return output
+
+
 
     def get_recipe_detail(self, recipe_id: int) -> Optional[dict]:
         if recipe_id < 0 or recipe_id >= len(self.recipes_df):
