@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, date
 from typing import List, Optional, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -30,16 +30,19 @@ class RecognitionResponse(BaseModel):
     detected_items: List[IngredientRecognition]
 
 
+
 class FridgeItemCreate(BaseModel):
     ingredient_es: str = Field(..., min_length=2, max_length=50)
     source: str = Field("camera", pattern="^(camera|manual|pantry)$")
     quantity: int = Field(1, ge=1, le=99)
+    expiration_date: Optional[date] = None
 
 
 class FridgeItemUpdate(BaseModel):
     ingredient_es: Optional[str] = Field(None, min_length=2, max_length=50)
     source: Optional[str] = Field(None, pattern="^(camera|manual|pantry)$")
     quantity: Optional[int] = Field(None, ge=1, le=99)
+    expiration_date: Optional[date] = None
 
 
 class FridgeItemResponse(BaseModel):
@@ -51,6 +54,8 @@ class FridgeItemResponse(BaseModel):
     source: str
     quantity: int
     updated_at: datetime
+    expiration_date: Optional[date] = None
+
 
 
 class RecommendationRequest(BaseModel):
@@ -59,6 +64,7 @@ class RecommendationRequest(BaseModel):
     max_missing: int = Field(5, ge=0, le=10)
     top_k: int = Field(5, ge=1, le=20)
     category: Optional[str] = None
+
 
 
 class RecipeRecommendation(BaseModel):
@@ -72,6 +78,15 @@ class RecipeRecommendation(BaseModel):
     missing_ingredients: List[str]
     instructions: str
     source_url: Optional[str] = None
+
+    # Nuevos campos
+    urgency_score: float = Field(
+        0.0, ge=0.0, le=1.0
+    )
+    urgent_ingredients: List[str] = Field(
+        default_factory=list
+    )
+
 
 
 class RecipeDetailResponse(BaseModel):

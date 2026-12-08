@@ -25,6 +25,7 @@ def init_db() -> None:
                 ingredient_es TEXT NOT NULL,
                 source TEXT NOT NULL DEFAULT 'camera',
                 quantity INTEGER NOT NULL DEFAULT 1,
+                expiration_date TEXT DEFAULT NULL,
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
@@ -50,6 +51,22 @@ def init_db() -> None:
             );
             """
         )
+
+        # Migración: añadir fecha de caducidad
+        columns = {
+            row[1]
+            for row in conn.execute(
+                "PRAGMA table_info(fridge_items)"
+            ).fetchall()
+        }
+
+        if "expiration_date" not in columns:
+            conn.execute(
+                """
+                ALTER TABLE fridge_items
+                ADD COLUMN expiration_date TEXT DEFAULT NULL
+                """
+            )
         conn.commit()
 
 
