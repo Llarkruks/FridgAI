@@ -37,8 +37,17 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import IngredientArtwork from "./components/IngredientArtwork";
 
 const API_URL = "http://127.0.0.1:8000";
+const DISPLAY_INGREDIENT_ACCENTS = Object.freeze({
+  platano: "plátano",
+  platanos: "plátanos",
+  limon: "limón",
+  limones: "limones",
+  azucar: "azúcar",
+  azucares: "azúcares",
+});
 
 const YOLOV8_BASELINE = {
   model: "yolov8n",
@@ -116,16 +125,15 @@ function splitInstructions(instructions) {
   return sentences.length > 1 ? sentences : [text];
 }
 
-function ingredientIcon(name) {
-  const normalized = String(name).toLowerCase();
-  const icons = [
-    [["manzana", "pera", "plátano", "banana", "naranja", "limón", "fruta"], "◒"],
-    [["tomate", "lechuga", "espinaca", "cebolla", "ajo", "zanahoria", "verdura"], "⌑"],
-    [["leche", "queso", "yogur", "lácteo"], "◌"],
-    [["huevo", "pollo", "pescado", "carne", "ternera", "jamón"], "◇"],
-    [["arroz", "pan", "pasta", "cereal", "harina"], "◫"],
-  ];
-  return icons.find(([keys]) => keys.some((key) => normalized.includes(key)))?.[1] || "•";
+function formatIngredientName(value) {
+  return String(value ?? "").replace(/\b(plátanos?|platanos?|limones?|limón|limon|azúcares?|azucares?)\b/gi, (match) => {
+    const key = match.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const formatted = DISPLAY_INGREDIENT_ACCENTS[key];
+    if (match === match.toUpperCase()) return formatted.toUpperCase();
+    return match[0] === match[0].toUpperCase()
+      ? `${formatted[0].toUpperCase()}${formatted.slice(1)}`
+      : formatted;
+  });
 }
 
 function DetectionOverlay({ detections, frameSize, confirmedList = [], liveMode = false }) {
@@ -147,7 +155,7 @@ function DetectionOverlay({ detections, frameSize, confirmedList = [], liveMode 
         const height = Math.max(0, y2 - y1);
         const isConfirmed = confirmedList.includes(item.ingredient_es);
         const prefix = isConfirmed ? "✓ " : "";
-        const text = `${prefix}${item.ingredient_es} · ${Math.round(item.confidence * 100)}%`;
+        const text = `${prefix}${formatIngredientName(item.ingredient_es)} · ${Math.round(item.confidence * 100)}%`;
         const approxW = Math.max(labelHeight * 3, text.length * fontSize * 0.58 + padX * 2);
         const labelY = Math.max(0, y1 - labelHeight);
         const stateClass = isConfirmed ? "confirmed" : liveMode ? "live" : "static";
@@ -247,16 +255,16 @@ function App() {
       <div className="app-shell">
         <aside className="sidebar">
           <div className="brand">
-            <div className="brand-mark">F</div>
+            <div className="brand-mark"><Refrigerator size={21} strokeWidth={1.8} /></div>
             <div>
               <strong>FridgIA</strong>
-              <span>Smart kitchen</span>
+              <span>Cocina inteligente</span>
             </div>
           </div>
 
           <nav className="nav-list" aria-label="Navegación principal">
             {nav.map(([id, label, Glyph]) => (
-              <button key={id} className={page === id ? "nav-item active" : "nav-item"} onClick={() => setPage(id)}>
+              <button key={id} className={page === id ? "nav-item active" : "nav-item"} onClick={() => setPage(id)} aria-label={label} title={label}>
                 <span className="nav-glyph"><Glyph size={17} strokeWidth={1.9} /></span>
                 <span>{label}</span>
               </button>
@@ -321,16 +329,26 @@ function AuthScreen({ authMode, setAuthMode, onSubmit, error, loading, health })
   return (
     <div className="auth-page">
       <section className="auth-visual">
-        <div className="visual-grid" />
         <div className="visual-content">
-          <div className="eyebrow light">Tu cocina, más inteligente</div>
-          <h1>Convierte lo que tienes en una comida extraordinaria.</h1>
-          <p>Reconoce ingredientes en vivo, controla tu nevera y encuentra recetas que aprovechan lo que ya tienes.</p>
-          <div className="feature-stack">
-            <div><span>01</span><b>Escanea</b><small>Visión con YOLO11s</small></div>
-            <div><span>02</span><b>Organiza</b><small>Inventario personal</small></div>
-            <div><span>03</span><b>Cocina</b><small>Recetas recomendadas</small></div>
+          <div className="auth-brand"><span className="auth-brand-mark"><Refrigerator size={21} /></span><strong>FridgIA</strong><span>Food meets Intelligence</span></div>
+          <div className="eyebrow light">Cocina con lo que ya tienes</div>
+          <h1>Más posibilidades. Menos desperdicio.</h1>
+          <p>Reconoce ingredientes, organiza tu nevera y encuentra inspiración para cocinar con lo que ya tienes.</p>
+          <div className="journey-steps" aria-label="Escanea, organiza y cocina">
+            <div><span>01</span><b>Escanea</b><small>Visión artificial</small></div>
+            <i aria-hidden="true" />
+            <div><span>02</span><b>Organiza</b><small>Tu inventario</small></div>
+            <i aria-hidden="true" />
+            <div><span>03</span><b>Cocina</b><small>Ideas a tu medida</small></div>
           </div>
+        </div>
+        <div className="auth-still-life" aria-hidden="true">
+          <div className="still-life-surface" />
+          <div className="still-life-piece still-life-tomato"><IngredientArtwork name="tomate" size="xl" /></div>
+          <div className="still-life-piece still-life-carrot"><IngredientArtwork name="zanahoria" size="xl" /></div>
+          <div className="still-life-piece still-life-apple"><IngredientArtwork name="manzana" size="xl" /></div>
+          <div className="still-life-piece still-life-lemon"><IngredientArtwork name="limón" size="xl" /></div>
+          <div className="still-life-piece still-life-garlic"><IngredientArtwork name="ajo" size="xl" /></div>
         </div>
         <div className="visual-badge">
           <span className={health ? "status-dot online" : "status-dot"} />
@@ -341,7 +359,7 @@ function AuthScreen({ authMode, setAuthMode, onSubmit, error, loading, health })
 
       <section className="auth-card-wrap">
         <div className="auth-card">
-          <div className="auth-mobile-brand"><div className="brand-mark">F</div><strong>FridgIA</strong></div>
+          <div className="auth-mobile-brand"><div className="brand-mark"><Refrigerator size={21} strokeWidth={1.8} /></div><strong>FridgIA</strong></div>
           <div className="eyebrow">{authMode === "login" ? "Bienvenido de nuevo" : "Crea tu cuenta"}</div>
           <h2>{authMode === "login" ? "Inicia sesión" : "Registro"}</h2>
           <p className="auth-subtitle">
@@ -652,7 +670,7 @@ function Scanner({ token, notify }) {
       });
       confirmedRef.current.add(ingredient);
       setLiveConfirmed((prev) => (prev.includes(ingredient) ? prev : [...prev, ingredient]));
-      notify(`${ingredient} confirmado y añadido a tu nevera`);
+      notify(`${formatIngredientName(ingredient)} confirmado y añadido a tu nevera`);
     } catch (requestError) {
       notify(requestError.message, "error");
     }
@@ -753,7 +771,7 @@ function Scanner({ token, notify }) {
         body: JSON.stringify({ ingredient_es: ingredient, source: "camera", quantity: 1 }),
       });
       setDetections((items) => items.map((item) => (item.ingredient_es === ingredient ? { ...item, saved: true } : item)));
-      notify(`${ingredient} añadido a tu nevera`);
+      notify(`${formatIngredientName(ingredient)} añadido a tu nevera`);
     } catch (requestError) {
       setError(requestError.message);
       notify(requestError.message, "error");
@@ -1062,10 +1080,10 @@ function Scanner({ token, notify }) {
                               <div className="live-card-top">
                                 <div className="detection-name">
                                   <span className={info.activeNow ? "live-avatar active" : "live-avatar"}>
-                                    {ingredient[0]?.toUpperCase()}
+                                    <IngredientArtwork name={ingredient} size="sm" />
                                   </span>
                                   <div>
-                                    <strong>{ingredient}</strong>
+                                    <strong>{formatIngredientName(ingredient)}</strong>
                                     <small>
                                       {info.activeNow ? "Visible ahora" : "Reciente"} · {info.class_en}
                                     </small>
@@ -1191,14 +1209,14 @@ function Scanner({ token, notify }) {
                               type="button"
                               className={selected ? "detection-check checked" : "detection-check"}
                               onClick={() => toggleDetection(ingredient)}
-                              aria-label={`${selected ? "Deseleccionar" : "Seleccionar"} ${ingredient}`}
+                              aria-label={`${selected ? "Deseleccionar" : "Seleccionar"} ${formatIngredientName(ingredient)}`}
                               aria-pressed={selected}
                             >
                               {selected && <Check size={13} />}
                             </button>
                             <div className="detection-name">
-                              <span>{ingredient[0]?.toUpperCase()}</span>
-                              <div><strong>{ingredient}</strong><small>{item.class_en}{items.length > 1 ? ` · ${items.length} detecciones` : ""}</small></div>
+                              <span className="detection-art"><IngredientArtwork name={ingredient} size="sm" /></span>
+                              <div><strong>{formatIngredientName(ingredient)}</strong><small>{item.class_en}{items.length > 1 ? ` · ${items.length} detecciones` : ""}</small></div>
                             </div>
                             <div className="confidence">
                               <b>{Math.round(maxConfidence * 100)}%</b>
@@ -1219,7 +1237,7 @@ function Scanner({ token, notify }) {
                               type="button"
                               className="detection-remove"
                               onClick={() => removeDetection(ingredient)}
-                              aria-label={`Eliminar ${ingredient}`}
+                              aria-label={`Eliminar ${formatIngredientName(ingredient)}`}
                             >
                               <Trash2 size={14} />Eliminar
                             </button>
@@ -1282,7 +1300,7 @@ function Fridge({ token, notify }) {
   const remove = async (item) => {
     await apiRequest(`/fridge/items/${item.id}`, token, { method: "DELETE" });
     load();
-    notify(`${item.ingredient_es} eliminado`);
+    notify(`${formatIngredientName(item.ingredient_es)} eliminado`);
   };
 
   const visibleItems = items.filter((item) =>
@@ -1311,8 +1329,8 @@ function Fridge({ token, notify }) {
           {visibleItems.map((item) => (
             <motion.article className="inventory-card" key={item.id} layout initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.96 }}>
               <div className="inventory-main">
-                <div className="ingredient-avatar" aria-hidden="true">{ingredientIcon(item.ingredient_es)}</div>
-                <div><h3>{item.ingredient_es}</h3><span>{item.source === "camera" ? "Detectado por cámara" : item.source === "manual" ? "Añadido manualmente" : "Despensa"}</span></div>
+                <div className="ingredient-avatar"><IngredientArtwork name={item.ingredient_es} size="lg" /></div>
+                <div><h3>{formatIngredientName(item.ingredient_es)}</h3><span>{item.source === "camera" ? "Detectado por cámara" : item.source === "manual" ? "Añadido manualmente" : "Despensa"}</span></div>
                 <span className="inventory-status"><i />Disponible</span>
               </div>
               <div className="inventory-actions">
@@ -1427,6 +1445,11 @@ function Recipes({ token, notify }) {
     if (normalized.includes("pescado") || normalized.includes("marisco")) return "Mar";
     if (normalized.includes("verdura") || normalized.includes("ensalada")) return "Verdura";
     if (normalized.includes("pasta") || normalized.includes("arroz")) return "Cocina";
+    if (normalized.includes("carne") || normalized.includes("ave") || normalized.includes("caza")) return "Carne";
+    if (normalized.includes("pan") || normalized.includes("bollería")) return "Horno";
+    if (normalized.includes("sopa") || normalized.includes("crema") || normalized.includes("guiso")) return "Sopa";
+    if (normalized.includes("legumbre")) return "Legumbre";
+    if (normalized.includes("huevo") || normalized.includes("lácteo")) return "Lacteo";
     return "Receta";
   };
 
@@ -1447,8 +1470,15 @@ function Recipes({ token, notify }) {
             <section className="recipe-grid">
               {recipes.map((recipe, index) => (
                 <motion.article className="recipe-card" key={recipe.recipe_id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: index * 0.055, duration: 0.28 }}>
-                  <div className="recipe-visual" aria-label={`Imagen no disponible para ${recipe.title}`}>
-                    <div className="recipe-placeholder-art"><ChefHat size={25} strokeWidth={1.5} /><span>{recipePlaceholder(recipe.category)}</span></div>
+                  <div className={`recipe-visual recipe-visual-${recipePlaceholder(recipe.category).toLowerCase()}`} aria-label={`Ilustración de ingredientes para ${recipe.title}`}>
+                    <div className="recipe-ingredient-art" aria-hidden="true">
+                      {[...(recipe.matched_ingredients || []), ...(recipe.missing_ingredients || [])].slice(0, 4).map((ingredient, ingredientIndex) => (
+                        <span className={`recipe-art-item recipe-art-item-${ingredientIndex + 1}`} key={`${ingredient}-${ingredientIndex}`}>
+                          <IngredientArtwork name={ingredient} size="xl" />
+                        </span>
+                      ))}
+                    </div>
+                    <span className="recipe-art-label">Ilustración · ingredientes de la receta</span>
                     <span className="recipe-category">{recipe.category}</span>
                     <button
                       className={favorites.some((item) => item.recipe_id === recipe.recipe_id) ? "recipe-favorite active" : "recipe-favorite"}
@@ -1461,12 +1491,15 @@ function Recipes({ token, notify }) {
                     </button>
                   </div>
                   <h3>{recipe.title}</h3>
-                  <div className="compatibility-block">
-                    <div className="match-row"><span>Cobertura de ingredientes</span><b>{recipe.match_pct}%</b></div>
+                  <div className={`compatibility-block ${recipe.match_pct >= 100 ? "coverage-complete" : recipe.match_pct >= 75 ? "coverage-high" : recipe.match_pct >= 50 ? "coverage-medium" : "coverage-low"}`}>
+                    <div className="match-row">
+                      <span className="coverage-label">Coincidencia detectada<small>sobre ingredientes reconocidos</small></span>
+                      <b>{recipe.match_pct}%</b>
+                    </div>
                     <div className="match-track"><motion.span initial={{ width: 0 }} animate={{ width: `${recipe.match_pct}%` }} transition={{ duration: 0.55 }} /></div>
                   </div>
-                  <div className="ingredient-pills"><b>Tienes</b>{recipe.matched_ingredients.slice(0, 5).map((item) => <span className="matched" key={item}>{item}</span>)}</div>
-                  {recipe.missing_ingredients.length > 0 && <div className="ingredient-pills"><b>Faltan</b>{recipe.missing_ingredients.slice(0, 4).map((item) => <span key={item}>{item}</span>)}</div>}
+                  <div className="ingredient-pills"><b>Tienes</b>{recipe.matched_ingredients.slice(0, 5).map((item) => <span className="matched" key={item}><IngredientArtwork name={item} size="xs" />{formatIngredientName(item)}</span>)}</div>
+                  {recipe.missing_ingredients.length > 0 && <div className="ingredient-pills"><b>Faltan</b>{recipe.missing_ingredients.slice(0, 4).map((item) => <span key={item}><IngredientArtwork name={item} size="xs" />{formatIngredientName(item)}</span>)}</div>}
                   <button className="recipe-detail-button" onClick={() => openDetails(recipe)} disabled={detailLoading}>Ver receta <ArrowRight size={15} /></button>
                 </motion.article>
               ))}
@@ -1487,7 +1520,7 @@ function Recipes({ token, notify }) {
                 {favorites.map((item, index) => (
                   <motion.article className="favorite-card" key={item.id} layout initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: index * 0.05 }}>
                     <div className="favorite-card-visual">
-                      <div className="favorite-placeholder"><ChefHat size={24} strokeWidth={1.5} /><span>Receta</span></div>
+                      <div className="favorite-placeholder"><IngredientArtwork name="" size="lg" /><span>Sin imagen asociada</span></div>
                       <button className="favorite-remove" onClick={() => removeFavorite(item)} title="Eliminar de favoritos" aria-label={`Eliminar ${item.dish_title} de favoritos`}><Heart size={16} fill="currentColor" /></button>
                     </div>
                     <div className="favorite-card-body">
@@ -1534,7 +1567,7 @@ function Recipes({ token, notify }) {
               ) : (
                 <>
                   <div className="modal-summary">
-                    <div><span>Cobertura con tu nevera</span><strong>{selectedRecipe.match_pct}%</strong></div>
+                    <div><span>Coincidencia detectada · ingredientes reconocidos</span><strong>{selectedRecipe.match_pct}%</strong></div>
                     <div><span>Ingredientes disponibles</span><strong>{selectedRecipe.matched_ingredients?.length || 0}</strong></div>
                     <div><span>Ingredientes faltantes</span><strong>{selectedRecipe.missing_ingredients?.length || 0}</strong></div>
                   </div>
@@ -1544,7 +1577,7 @@ function Recipes({ token, notify }) {
               <div className="modal-columns">
                 <section className="modal-ingredients-panel">
                   <div className="modal-section-heading"><span>01</span><h3>Ingredientes</h3></div>
-                  <div className="modal-ingredients">{(selectedRecipe.parsed_ingredients || selectedRecipe.matched_ingredients || []).map((item) => <span key={item}>{item}</span>)}</div>
+                  <div className="modal-ingredients">{(selectedRecipe.parsed_ingredients || selectedRecipe.matched_ingredients || []).map((item) => <span key={item}><IngredientArtwork name={item} size="xs" />{formatIngredientName(item)}</span>)}</div>
                 </section>
                 <section className="recipe-steps">
                   <div className="modal-section-heading"><span>02</span><h3>Instrucciones</h3></div>
