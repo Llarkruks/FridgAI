@@ -145,6 +145,8 @@ FridgAI/
 
 La estructura incorpora las ampliaciones del chatbot y del recomendador antidesperdicio. Los cambios deben incorporarse a la rama correspondiente antes de integrarlos en `main`.
 
+> **Nota sobre Realidad Aumentada (`FridgAI_AR`):** El proyecto cliente desarrollado en Unity y Vuforia (`FridgAI_AR`) no se encuentra subido en este repositorio de GitHub debido a que ocupa más de 100 MB y supera el límite permitido por la plataforma.
+
 ## 🚀 Instalación y ejecución
 
 Instrucciones para Windows (PowerShell) y macOS (Terminal o Visual Studio Code). Ejecuta los comandos desde la raíz de FridgAI salvo cuando se indique lo contrario.
@@ -196,7 +198,7 @@ cd FridgAI
 git lfs pull
 ```
 
-Git LFS permite descargar los archivos grandes del dataset y los modelos entrenados.
+Git LFS permite descargar los archivos grandes del dataset y los modelos entrenados. Ten en cuenta que el proyecto de Unity (`FridgAI_AR`) no está incluido en el repositorio de GitHub porque ocupa más de 100 MB.
 
 ### 3. Crear y activar el entorno virtual
 
@@ -887,6 +889,7 @@ git push -u origin feature/nueva-funcionalidad
 
 - No subir entornos virtuales (`.venv`, `.venv-1`).
 - No subir la carpeta `node_modules`.
+- No subir el proyecto de Unity (`FridgAI_AR`), ya que ocupa más de 100 MB y supera el límite de GitHub.
 - No subir bases de datos locales con datos personales.
 - No subir contraseñas ni archivos `.env` con secretos.
 - Mantener actualizado `requirements.txt`.
